@@ -24,6 +24,15 @@ cmux is a terminal built for running many coding agents side by side. This proje
 - **No context %.** cmux doesn't expose context usage to sidebars, so working tiles show elapsed time instead.
 - **Icon.** cmux's own `appIcon` setting only offers automatic/light/dark. The Finder custom icon adds an `Icon\r` file to the bundle: normal `codesign --verify` and Gatekeeper still pass, `--strict` does not, and a cmux update removes it.
 
+- **Self-populating workspaces.** Each loader workspace carries `CLAUDE_CREW_SESSION=<id>` as cmux workspace env, which cmux re-applies to every shell it recreates. The zsh hook (`shell/claude-crew.zsh`) runs `autostart`, which says yes only in a tagged workspace whose session isn't open anywhere, and then `exec`s the prompt.
+- **Untagged workspaces** (made by Older sessions, or before tagging) fall back to their title: if it matches exactly one closed session, the hook prompts for that one.
+- **Quitting Claude returns to the prompt.** `ask` runs Claude as a child rather than replacing itself, so `/exit` doesn't end the terminal (which would close the workspace and hide the session). It resumes through cmux's `claude` wrapper (`$CMUX_CLAUDE_WRAPPER_SHIM`); a bare `claude` skips cmux's hooks and the tile never leaves "off".
+- **New session** picks the session id in the sidebar (`claude --session-id <uuid>`) so the workspace is tagged from birth.
+- **Transcript cache.** `~/.config/cmux/claude-crew/session-info.json` keeps parsed titles and recaps keyed by file size and mtime, so the hook costs about 0.1 s per new shell.
+- **Hidden list.** `~/.config/cmux/claude-crew/state.json` records the sessions the loader listed. A listed session with no workspace any more (by tag, else title) was removed in the sidebar, so it becomes hidden; one that's open again is unhidden.
+- **Stale states after relaunch.** cmux restores agent records with their old status but without a `pid`; only live records carry one, so pid-less records count as off.
+- **Recency.** Stopped workspaces have no usable activity time in sidebar data, so the loader stamps the description `last active YYYY-MM-DD HH:MM` (transcript mtime) on create, in `tidy`, and when the prompt opens.
+
 ## Gotchas
 
 - cmux's socket only accepts processes cmux started (`socketControlMode: cmuxOnly`). Run the loader from a cmux tab.

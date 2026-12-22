@@ -23,6 +23,14 @@ link "$REPO/src/sidebars/octo-crew.js" "$CMUX/sidebars/octo-crew.js"
 link "$REPO/src/bin/claude-sessions.py" "$CMUX/bin/claude-sessions.py"
 chmod +x "$REPO/src/bin/claude-sessions.py"
 
+HOOK_LINE='[ -f "$HOME/.config/cmux/claude-crew.zsh" ] && source "$HOME/.config/cmux/claude-crew.zsh"'
+link "$REPO/shell/claude-crew.zsh" "$CMUX/claude-crew.zsh"
+if ! grep -qF "claude-crew.zsh" "$HOME/.zshrc" 2>/dev/null; then
+  cp "$HOME/.zshrc" "$HOME/.zshrc.claude-crew.bak" 2>/dev/null || true
+  printf '\n# claude-crew: tagged cmux workspaces open on their Claude resume prompt\n%s\n' "$HOOK_LINE" >> "$HOME/.zshrc"
+  echo "added hook to ~/.zshrc (backup: ~/.zshrc.claude-crew.bak)"
+fi
+
 if command -v cmux >/dev/null 2>&1; then
   cmux sidebar validate claude-crew && cmux sidebar select claude-crew || true
 fi

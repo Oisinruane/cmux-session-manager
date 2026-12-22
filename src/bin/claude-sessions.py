@@ -3,7 +3,12 @@
 
   claude-sessions.py load [-n 10] [--skip ID ...] [--include-open] [--dry-run]   (run inside cmux)
   claude-sessions.py tidy [--dry-run] [--refresh]   prompts back into empty workspaces, duplicates closed
-  claude-sessions.py ask SESSION_ID       (what each workspace runs)
+  claude-sessions.py ask SESSION_ID       the prompt itself
+  claude-sessions.py autostart            exit 0 if this shell should become the prompt (shell/claude-crew.zsh)
+  claude-sessions.py hidden | unhide (ID ... | --all)   sessions removed from the list, kept out of `load`
+
+Each workspace is tagged CLAUDE_CREW_SESSION=<id>; cmux re-applies workspace env to every shell it
+recreates, so with the zsh hook the prompt comes back after every cmux restart on its own.
 """
 import argparse
 import json
@@ -18,6 +23,9 @@ from pathlib import Path
 
 PROJECTS = Path.home() / ".claude" / "projects"
 LIVE_RECORDS = Path.home() / ".claude" / "sessions"
+TAG = "CLAUDE_CREW_SESSION"
+STATE = Path.home() / ".config" / "cmux" / "claude-crew" / "state.json"
+INFO_CACHE = STATE.parent / "session-info.json"
 RECAP_TAIL = re.compile(r"\s*\(turn off recaps in /config\)\s*$")
 
 
@@ -155,8 +163,8 @@ def plan_tidy(spaces, sessions, busy, refresh=False):
         if refresh and w.get("prompt_id") in by_id:
             plan.append(("refresh", w, by_id[w["prompt_id"]]))
             continue
-        if not w["procs"] <= SHELLS:
-            continue
+        if not w["procs"] <= SHELLS or w.get("tag"):
+            continue  # a tagged workspace gets its prompt from the zsh hook
         if free.get(w["title"]):
             plan.append(("prompt", w, free[w["title"]].pop(0)))
         elif w["title"] in open_titles:
@@ -166,13 +174,80 @@ def plan_tidy(spaces, sessions, busy, refresh=False):
     return plan
 
 
+def load_state():
+    try:
+        st = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        st = {}
+    return {"listed": set(st.get("listed", [])), "hidden": set(st.get("hidden", []))}
+
+
+def save_state(st):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps({k: sorted(v) for k, v in st.items()}, indent=2) + "\n")
+
+
+def workspace_tag(ref):
+    try:
+        out = subprocess.run(["cmux", "workspace", "env", ref, "--json"], capture_output=True, text=True, check=False).stdout
+        return json.loads(out).get("env", {}).get(TAG)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def present_sessions(spaces, sessions):
+    """Sessions that have a workspace: by its tag, else by a matching title."""
+    by_title = {}
+    for s in sessions:
+        by_title.setdefault(s["title"], set()).add(s["id"])
+    present = set()
+    for w in spaces:
+        if "tag" not in w:
+            w["tag"] = workspace_tag(w["ref"])
+        tag = w["tag"]
+        present |= {tag} if tag else by_title.get(w["title"], set())
+    return present
+
+
+def reconcile(st, present, busy):
+    """A session the loader listed that no longer has a workspace was removed from the sidebar, so it
+    is hidden; one that is open again (resumed via Older sessions, say) is not."""
+    removed = st["listed"] - present - busy
+    st["hidden"] = (st["hidden"] | removed) - present - busy
+    st["listed"] = set(present)
+    return st
+
+
+def cached_infos():
+    """session_info per transcript, re-read only when a file's size or mtime changes: the zsh hook
+    runs on every new cmux shell and reading every transcript takes most of a second."""
+    try:
+        cache = json.loads(INFO_CACHE.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    fresh, changed = {}, False
+    for p in PROJECTS.glob("*/*.jsonl"):
+        st = p.stat()
+        key, stamp_ = str(p), [st.st_size, st.st_mtime]
+        hit = cache.get(key)
+        if hit and hit[0] == stamp_:
+            fresh[key] = hit
+        else:
+            fresh[key], changed = [stamp_, session_info(p)], True
+    if changed or len(fresh) != len(cache):
+        try:
+            INFO_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            INFO_CACHE.write_text(json.dumps(fresh))
+        except OSError:
+            pass
+    return [info for _, info in fresh.values()]
+
+
 def latest(n, skip, skip_titles=frozenset()):
-    files = sorted(PROJECTS.glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
     out = []
-    for p in files:
-        if p.stem in skip:
+    for info in sorted(cached_infos(), key=lambda i: i["mtime"], reverse=True):
+        if info["id"] in skip:
             continue
-        info = session_info(p)
         if info["title"] in skip_titles:
             continue
         if info["prompt"] or info["title"] != "untitled":
@@ -194,35 +269,66 @@ def load(args):
     me = shlex.quote(str(Path(__file__).resolve()))
     # A workspace whose prompt was answered "no" has no process left to find, so its title is the trace.
     busy, titles = busy_ids(), workspace_titles()
+    st = reconcile(load_state(), present_sessions(workspace_procs(), latest(200, set())), busy)
+    hidden = set() if args.include_hidden else st["hidden"]
     if args.dry_run:
         for s in latest(args.n, set(args.skip)):
-            is_open = s["id"] in busy or s["title"] in titles
-            print(f"{'open ' if is_open else 'load '} {s['id'][:8]}  {s['title']}")
+            mark = "hidden" if s["id"] in hidden else "open" if s["id"] in busy or s["title"] in titles else "load"
+            print(f"{mark:6} {s['id'][:8]}  {s['title']}")
         return
     if args.include_open:
         busy, titles = set(), set()
-    for s in latest(args.n, set(args.skip) | busy, titles):
-        cmd = f"{me} ask {s['id']}"
-        subprocess.run(
-            ["cmux", "workspace", "create", "--name", s["title"], "--cwd", s["cwd"],
-             "--command", cmd, "--focus", "false"],
-            check=False,
-        )
+    for s in latest(args.n, set(args.skip) | busy | hidden, titles):
+        create_workspace(s)
+        st["listed"].add(s["id"])
+        st["hidden"].discard(s["id"])
         print(f"+ {s['title']}")
+    save_state(st)
+
+
+def last_active(s):
+    # The sidebar can't read transcripts, so it sorts stopped workspaces by this description.
+    return "last active " + time.strftime("%Y-%m-%d %H:%M", time.localtime(s["mtime"]))
+
+
+def stamp(ref, s):
+    subprocess.run(["cmux", "workspace-action", "--action", "set-description", "--workspace", ref,
+                    "--description", last_active(s)], capture_output=True, check=False)
+
+
+def create_workspace(s):
+    """A workspace tagged with its session; the zsh hook turns its shell into the prompt."""
+    subprocess.run(
+        ["cmux", "workspace", "create", "--name", s["title"], "--cwd", s["cwd"],
+         "--env", f"{TAG}={s['id']}", "--description", last_active(s), "--focus", "false"],
+        check=False,
+    )
 
 
 def tidy(args):
     me = shlex.quote(str(Path(__file__).resolve()))
+    # Untagged idle workspaces are recreated with the tag, so later restarts repopulate themselves.
     spaces = workspace_procs()
     if args.refresh:
         for w in spaces:
             w["prompt_id"] = waiting_prompt(w)
-    plan = plan_tidy(spaces, latest(100, set()), busy_ids(), refresh=args.refresh)
+    sessions, busy = latest(200, set()), busy_ids()
+    st = reconcile(load_state(), present_sessions(spaces, sessions), busy)
+    if not args.dry_run:
+        save_state(st)
+        by_id = {s["id"]: s for s in sessions}
+        for w in spaces:
+            if w.get("tag") in by_id:
+                stamp(w["ref"], by_id[w["tag"]])
+    plan = plan_tidy(spaces, sessions[:100], busy, refresh=args.refresh)
     for action, w, s in plan:
         print(f"{action:7} {w['ref']:24} {w['title']}")
         if args.dry_run:
             continue
-        if action in ("prompt", "refresh"):
+        if action == "prompt":
+            subprocess.run(["cmux", "workspace", "close", w["ref"], "--force"], check=False)
+            create_workspace(s)
+        elif action == "refresh":
             # Replaces whatever the pane runs, so it also clears a command a restore left half-typed.
             subprocess.run(["cmux", "respawn-pane", "--workspace", w["ref"], "--command", f"{me} ask {s['id']}"],
                            check=False)
@@ -230,6 +336,13 @@ def tidy(args):
             subprocess.run(["cmux", "workspace", "close", w["ref"], "--force"], check=False)
     if not plan:
         print("Nothing to tidy.")
+
+
+def claude_command():
+    """cmux's wrapper, which hooks Claude into cmux so the sidebar sees its state. The zsh hook runs
+    before cmux puts the wrapper on PATH, so a bare `claude` would skip it."""
+    shim = os.environ.get("CMUX_CLAUDE_WRAPPER_SHIM", "")
+    return shim if shim and os.access(shim, os.X_OK) else "claude"
 
 
 def wait_for_start():
@@ -251,7 +364,19 @@ def wait_for_start():
 
 
 def ask(args):
-    s = find(args.session_id)
+    while True:
+        prompt_once(args.session_id)
+        # Claude runs as a child, so quitting it comes back here instead of ending the terminal,
+        # which would close the workspace and get the session hidden as "removed".
+        claude = claude_command()
+        subprocess.run([claude, "--resume", args.session_id],
+                       preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+
+
+def prompt_once(session_id):
+    s = find(session_id)
+    if os.environ.get("CMUX_WORKSPACE_ID"):
+        stamp(os.environ["CMUX_WORKSPACE_ID"], s)
     age = time.strftime("%a %d %b %H:%M", time.localtime(s["mtime"]))
     if sys.stdout.isatty():
         print("\033[2J\033[H", end="")  # drop the typed `exec … ask` line left by tidy
@@ -263,8 +388,59 @@ def ask(args):
         print(f"  started with: {s['prompt'][:200]}")
     print("\n  Press Enter or Space to resume.", flush=True)
     wait_for_start()
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-    os.execvp("claude", ["claude", "--resume", s["id"]])
+
+
+def hidden(args):
+    st = load_state()
+    names = {s["id"]: s["title"] for s in latest(500, set())}
+    for sid in sorted(st["hidden"]):
+        print(f"{sid}  {names.get(sid, '(no transcript)')}")
+    if not st["hidden"]:
+        print("Nothing hidden.")
+
+
+def unhide(args):
+    st = load_state()
+    st["hidden"] = set() if args.all else st["hidden"] - {i for i in st["hidden"] if any(i.startswith(p) for p in args.ids)}
+    save_state(st)
+    print(f"{len(st['hidden'])} still hidden.")
+
+
+def title_session(title, sessions, busy):
+    """The one session not open elsewhere whose title matches, else None."""
+    ids = [s["id"] for s in sessions if s["title"] == title]
+    return ids[0] if len(ids) == 1 and ids[0] not in busy else None
+
+
+def own_title():
+    wid = os.environ.get("CMUX_WORKSPACE_ID", "")
+    try:
+        out = subprocess.run(["cmux", "workspace", "list", "--json"], capture_output=True, text=True, check=False).stdout
+        for w in json.loads(out).get("workspaces", []):
+            if w.get("id") == wid:
+                return w.get("title")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def autostart(args):
+    """Print the session this fresh shell should become the prompt for, or exit 1.
+    Tagged workspaces use their tag; untagged ones (Older sessions, or made before tagging) fall back
+    to their title."""
+    if not sys.stdin.isatty() or not os.environ.get("CMUX_WORKSPACE_ID"):
+        sys.exit(1)
+    busy = busy_ids()
+    sid = os.environ.get(TAG)
+    if sid:
+        if sid in busy or not any(PROJECTS.glob(f"*/{sid}.jsonl")):
+            sys.exit(1)  # no transcript yet: a brand-new session still starting in this workspace
+    else:
+        title = own_title()
+        sid = title and title_session(title, latest(200, set()), busy)
+        if not sid:
+            sys.exit(1)
+    print(sid)
 
 
 def main():
@@ -275,11 +451,18 @@ def main():
     lp.add_argument("--skip", nargs="*", default=[])
     lp.add_argument("--include-open", action="store_true", help="also load sessions already open elsewhere")
     lp.add_argument("--dry-run", action="store_true", help="list what would load, marking sessions already open")
+    lp.add_argument("--include-hidden", action="store_true", help="also load sessions removed from the list")
     lp.set_defaults(fn=load)
     tp = sub.add_parser("tidy")
     tp.add_argument("--dry-run", action="store_true", help="show what would change")
     tp.add_argument("--refresh", action="store_true", help="also restart prompts already waiting (after a code change)")
     tp.set_defaults(fn=tidy)
+    sub.add_parser("autostart").set_defaults(fn=autostart)
+    sub.add_parser("hidden").set_defaults(fn=hidden)
+    up = sub.add_parser("unhide")
+    up.add_argument("ids", nargs="*", default=[], help="session ids or prefixes")
+    up.add_argument("--all", action="store_true")
+    up.set_defaults(fn=unhide)
     ap_ask = sub.add_parser("ask")
     ap_ask.add_argument("session_id")
     ap_ask.set_defaults(fn=ask)

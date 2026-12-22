@@ -11,6 +11,7 @@ const OFF_GREY = "#5E5854";
 const EYE = "#1A1210";
 const TILE = "#151311";
 const TILE_EDGE = "#2E2926";
+const BUTTON_GREY = "#8E8782";
 const NEEDS_TILE = "#D977572E";
 const DOZE_SECONDS = 10 * 60;
 
@@ -61,7 +62,9 @@ const now = () => Date.now() / 1000;
 // Claude Code sends no Stop hook when a turn is interrupted, so cmux leaves it at
 // "working"; a quiet one is treated as waiting on you since its last activity.
 function stateOf(a) {
-  if (a.status === "ended") return { state: "off", since: a.lastActivityAt };
+  // cmux restores agent records after a relaunch with their old status but no pid; only a
+  // record from a live process carries one.
+  if (a.status === "ended" || !a.pid) return { state: "off", since: a.lastActivityAt };
   if (a.status === "needs_input") return { state: "needs", since: a.sinceEpoch ?? a.lastActivityAt };
   const subagentRunning = (a.children ?? []).some((c) => c.running);
   const quiet = now() - (a.lastActivityAt ?? 0);
@@ -71,14 +74,26 @@ function stateOf(a) {
   return { state: quiet >= DOZE_SECONDS ? "dozing" : "your_turn", since: a.lastActivityAt };
 }
 
+// The loader writes "last active YYYY-MM-DD HH:MM" into each workspace's description, the only
+// record of a stopped session's last use the sidebar can see (restored agent records carry the
+// relaunch time instead).
+function described(w) {
+  const m = /last active (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(w.description ?? "");
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() / 1000 : null;
+}
+
 function lead(w) {
-  let best = { state: "off", since: w.latestAt };
+  let best = { state: "off", since: described(w) ?? w.latestAt };
   for (const a of liveAgents(w)) {
     const s = stateOf(a);
-    if (RANK[s.state] > RANK[best.state]) best = s;
-    else if (s.state === "off" && best.state === "off" && (s.since ?? 0) > (best.since ?? 0)) best = s;
+    if (s.state !== "off" && RANK[s.state] > RANK[best.state]) best = s;
   }
   return best;
+}
+
+function recency(w) {
+  const live = liveAgents(w).filter((a) => a.pid).map((a) => a.lastActivityAt ?? 0);
+  return Math.max(0, described(w) ?? 0, w.latestAt ?? 0, ...live);
 }
 
 function ago(epoch) {
@@ -163,7 +178,54 @@ function tile(w) {
     .cornerRadius(3)
     .hoverBackground("#2A2521")
     .cursor("pointer")
-    .onTap(() => cmux("workspace.select", { workspace_id: w().id }));
+    .onTap(() => cmux("workspace.select", { workspace_id: w().id }))
+    // Closing the workspace leaves the transcript in ~/.claude/projects, so it can be resumed later.
+    .contextMenu([
+      Button(() => (state() === "off" ? "Remove from list" : "Stop session and remove from list"),
+        () => cmux("workspace.close", { workspace_id: w().id, force: true })).destructive(),
+    ]);
+}
+
+const HOME_CWD = "/Users/oisinruane/Documents/Claude";
+
+function launch(command, env) {
+  cmux("workspace.create", { cwd: HOME_CWD, initial_input: `${command}\r`, workspace_env: env, focus: true });
+}
+
+function uuid() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === "x" ? r : (r & 3) | 8).toString(16);
+  });
+}
+
+// The session id is chosen here so the workspace can carry it from birth: after a cmux restart the
+// zsh hook turns its shell into this session's resume prompt.
+function newSession() {
+  const id = uuid();
+  launch(`claude --session-id ${id}`, { CLAUDE_CREW_SESSION: id });
+}
+
+// Grey at rest, orange on hover: the runtime can't bind border colour to hover, so a grey and
+// an orange copy are stacked and hover shows one or the other.
+function headerButton(label, onTap) {
+  const face = (color) =>
+    HStack({ spacing: 0 }, [
+      Spacer({ minLength: 0 }),
+      Text(label).font(9).weight("semibold").monospaced().color(color).lineLimit(1).layoutPriority(2),
+      Spacer({ minLength: 0 }),
+    ])
+      .paddingVertical(6)
+      .paddingHorizontal(2)
+      .borderColor(color)
+      .borderWidth(1)
+      .cornerRadius(3);
+  return ZStack({}, [face(BUTTON_GREY).hideOnHover(), face(ORANGE).showOnHover()])
+    .background(TILE)
+    .cornerRadius(3)
+    .hoverBackground("#2A2521")
+    .cursor("pointer")
+    .onTap(onTap);
 }
 
 sidebar(() =>
@@ -173,11 +235,15 @@ sidebar(() =>
       Spacer(),
       Text(() => `${(data.workspaces() ?? []).length}`).font(10).monospaced().secondary(),
     ]).paddingHorizontal(4),
-    Reorderable(
+    HStack({ spacing: 6 }, [
+      headerButton("+ New session", newSession),
+      headerButton("Older sessions", () => launch("claude --resume")),
+    ]),
+    // Most recently used first; the order is automatic, so tiles aren't draggable.
+    ForEach(
       {
-        items: () => data.workspaces() ?? [],
+        items: () => [...(data.workspaces() ?? [])].sort((a, b) => recency(b) - recency(a)),
         key: (w) => w.id,
-        onMove: (id, index) => cmux("workspace.reorder", { workspace_id: id, index }),
       },
       (w) => tile(w)
     ),

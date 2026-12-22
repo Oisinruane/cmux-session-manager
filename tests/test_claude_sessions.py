@@ -52,7 +52,7 @@ class LatestTest(unittest.TestCase):
             for i, title in enumerate(["A", "B", "C", "D"]):
                 path = write_session(folder, f"s{i}", [{"type": "custom-title", "customTitle": title}])
                 os.utime(path, (1000 + i, 1000 + i))
-            with mock.patch.object(cs, "PROJECTS", Path(d)):
+            with mock.patch.object(cs, "PROJECTS", Path(d)), mock.patch.object(cs, "INFO_CACHE", Path(d) / "c.json"):
                 got = cs.latest(2, {"s3"}, {"C"})
         self.assertEqual([s["title"] for s in got], ["B", "A"])
 
@@ -65,6 +65,7 @@ class PlanTidyTest(unittest.TestCase):
             ws("w1", "Twin"), ws("w2", "Twin"), ws("w3", "Twin"),
             ws("w4", "Running"), ws("w5", "Stranger"),
             ws("w6", "Twin", "login", "zsh", "claude"),
+            dict(ws("w7", "Twin"), tag="t9"),
         ]
         sessions = [
             {"id": "t1", "title": "Twin"}, {"id": "t2", "title": "Twin"},
@@ -90,6 +91,63 @@ class PromptMatchTest(unittest.TestCase):
         with mock.patch.object(cs, "_ps", lambda *a: f"python3 /x/{SRC.name} ask abc"):
             self.assertIsNone(cs.waiting_prompt(w))
             self.assertEqual(cs.waiting_prompt({"procs": {"Python"}, "pids": {"1"}}), "abc")
+
+
+class HiddenListTest(unittest.TestCase):
+    def test_removed_sessions_hide_and_reopened_ones_unhide(self):
+        st = {"listed": {"a", "b", "c"}, "hidden": {"old", "back"}}
+        st = cs.reconcile(st, present={"a"}, busy={"back", "c"})
+        self.assertEqual(st["hidden"], {"old", "b"})   # b's workspace went away; c is running elsewhere
+        self.assertEqual(st["listed"], {"a"})
+
+    def test_present_by_tag_then_title(self):
+        spaces = [{"ref": "w1", "title": "x", "tag": "t1"}, {"ref": "w2", "title": "Twin", "tag": None}]
+        sessions = [{"id": "t1", "title": "x"}, {"id": "p", "title": "Twin"}, {"id": "q", "title": "Twin"},
+                    {"id": "r", "title": "Other"}]
+        self.assertEqual(cs.present_sessions(spaces, sessions), {"t1", "p", "q"})
+
+    def test_state_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(cs, "STATE", Path(d) / "sub" / "state.json"):
+                self.assertEqual(cs.load_state(), {"listed": set(), "hidden": set()})
+                cs.save_state({"listed": {"b", "a"}, "hidden": {"z"}})
+                self.assertEqual(cs.load_state(), {"listed": {"a", "b"}, "hidden": {"z"}})
+
+
+class ClaudeCommandTest(unittest.TestCase):
+    def test_prefers_cmux_wrapper(self):
+        with tempfile.TemporaryDirectory() as d:
+            shim = Path(d) / "claude"
+            shim.write_text("#!/bin/sh\n")
+            shim.chmod(0o700)
+            with mock.patch.dict(os.environ, {"CMUX_CLAUDE_WRAPPER_SHIM": str(shim)}):
+                self.assertEqual(cs.claude_command(), str(shim))
+            with mock.patch.dict(os.environ, {"CMUX_CLAUDE_WRAPPER_SHIM": str(Path(d) / "missing")}):
+                self.assertEqual(cs.claude_command(), "claude")
+
+
+class TitleFallbackTest(unittest.TestCase):
+    def test_only_a_unique_closed_title_matches(self):
+        sessions = [{"id": "a", "title": "Solo"}, {"id": "b", "title": "Twin"}, {"id": "c", "title": "Twin"}]
+        self.assertEqual(cs.title_session("Solo", sessions, set()), "a")
+        self.assertIsNone(cs.title_session("Solo", sessions, {"a"}))
+        self.assertIsNone(cs.title_session("Twin", sessions, set()))
+        self.assertIsNone(cs.title_session("Nobody", sessions, set()))
+
+
+class InfoCacheTest(unittest.TestCase):
+    def test_reuses_unchanged_files_and_rereads_changed_ones(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "proj"
+            folder.mkdir()
+            path = write_session(folder, "s1", [{"type": "custom-title", "customTitle": "One"}])
+            patches = (mock.patch.object(cs, "PROJECTS", Path(d)), mock.patch.object(cs, "INFO_CACHE", Path(d) / "c.json"))
+            with patches[0], patches[1]:
+                self.assertEqual([i["title"] for i in cs.cached_infos()], ["One"])
+                with mock.patch.object(cs, "session_info", side_effect=AssertionError("re-read")):
+                    self.assertEqual([i["title"] for i in cs.cached_infos()], ["One"])
+                path.write_text(json.dumps({"type": "custom-title", "customTitle": "Renamed"}) + "\n")
+                self.assertEqual([i["title"] for i in cs.cached_infos()], ["Renamed"])
 
 
 class ClaudeProcessTest(unittest.TestCase):
