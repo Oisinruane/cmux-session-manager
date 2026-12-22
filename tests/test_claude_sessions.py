@@ -57,6 +57,41 @@ class LatestTest(unittest.TestCase):
         self.assertEqual([s["title"] for s in got], ["B", "A"])
 
 
+class PlanTidyTest(unittest.TestCase):
+    def test_prompt_close_leave_and_skip_busy(self):
+        def ws(ref, title, *procs):
+            return {"ref": ref, "title": title, "procs": set(procs) or {"login", "zsh"}}
+        spaces = [
+            ws("w1", "Twin"), ws("w2", "Twin"), ws("w3", "Twin"),
+            ws("w4", "Running"), ws("w5", "Stranger"),
+            ws("w6", "Twin", "login", "zsh", "claude"),
+        ]
+        sessions = [
+            {"id": "t1", "title": "Twin"}, {"id": "t2", "title": "Twin"},
+            {"id": "r1", "title": "Running"},
+        ]
+        plan = [(a, w["ref"], s and s["id"]) for a, w, s in cs.plan_tidy(spaces, sessions, {"r1"})]
+        self.assertEqual(plan, [
+            ("prompt", "w1", "t1"), ("prompt", "w2", "t2"), ("leave", "w3", None),
+            ("close", "w4", None), ("leave", "w5", None),
+        ])
+
+
+class PromptMatchTest(unittest.TestCase):
+    def test_only_exact_prompt_command_lines(self):
+        py = "/Library/Python.app/Contents/MacOS/Python"
+        self.assertEqual(cs.prompt_session(f"{py} /x/{SRC.name} ask abc-123"), "abc-123")
+        self.assertIsNone(cs.prompt_session(f"{py} -c import subprocess; 'ask' in args; f'{{me}} ask {{sid}}'"))
+        self.assertIsNone(cs.prompt_session(f"{py} /x/{SRC.name} ask abc-123 extra"))
+        self.assertIsNone(cs.prompt_session(f"{py} /x/{SRC.name} load -n 3"))
+
+    def test_never_a_workspace_running_claude(self):
+        w = {"procs": {"login", "zsh", "claude", "Python"}, "pids": {"1"}}
+        with mock.patch.object(cs, "_ps", lambda *a: f"python3 /x/{SRC.name} ask abc"):
+            self.assertIsNone(cs.waiting_prompt(w))
+            self.assertEqual(cs.waiting_prompt({"procs": {"Python"}, "pids": {"1"}}), "abc")
+
+
 class ClaudeProcessTest(unittest.TestCase):
     def test_names(self):
         self.assertTrue(cs._is_claude("claude"))

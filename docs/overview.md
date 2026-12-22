@@ -8,7 +8,7 @@ cmux is a terminal built for running many coding agents side by side. This proje
 |---|---|
 | `src/sidebars/claude-crew.js` | The active sidebar: dark tiles, a 12×9 pixel Claude critter per workspace, title and status caption. |
 | `src/sidebars/octo-crew.js` | The first version (pixel octopuses in a plain list), kept to switch back to with `cmux sidebar select octo-crew`. |
-| `src/bin/claude-sessions.py` | Session loader. `load` makes a workspace per recent session; each runs `ask`, which shows the title, last activity and Claude's latest recap, then resumes only on "y". |
+| `src/bin/claude-sessions.py` | Session loader. `load` makes a workspace per recent session; each runs `ask`, which shows the title, last activity and Claude's latest recap, then waits for Enter or Space to resume (no other key, Ctrl-C included, does anything; close the workspace to drop it). `tidy` repairs workspaces after a cmux restart. |
 | `install.sh` | Symlinks the above into `~/.config/cmux`, backing up any real files it replaces. |
 | `scripts/set-icon.sh`, `scripts/claude-icon.icns` | Puts the Claude icon on `cmux.app` (`--reset` restores it). |
 | `tests/` | Unit tests for the loader (stdlib `unittest`). |
@@ -29,3 +29,6 @@ cmux is a terminal built for running many coding agents side by side. This proje
 - cmux's socket only accepts processes cmux started (`socketControlMode: cmuxOnly`). Run the loader from a cmux tab.
 - Shapes stretch to fill the width they're offered unless pinned with `.fixedSize()`; an unpinned 5 px square once squeezed tile titles to six characters.
 - Closing a workspace that's waiting at the Resume prompt needs `cmux workspace close <ref> --force`.
+- On restart cmux restores workspaces as plain shells and does not re-run a non-agent command until you approve it (approvals are HMAC-signed into `terminal.resumeCommands`, so they can't be scripted). Sometimes the command is left typed but not run at the prompt. `tidy` respawns each idle shell whose title matches a session not open elsewhere with `ask <id>` (`cmux respawn-pane`, which also discards a half-typed command), closes idle shells that duplicate a running session, and leaves the rest alone. `--refresh` also respawns prompts already waiting.
+- Never pick panes to respawn by grepping process command lines loosely: on 2026-12-22 a one-off loop matched its own `python3 -c` (its code contained `ask`) and respawned the pane running this Claude session, killing it. `tidy` only respawns a pane whose process is exactly `<python> …/claude-sessions.py ask <id>`, and never one with a `claude` process.
+- The recap is printed as one unbroken line so the terminal wraps it to the pane; hard-wrapping at a fixed width double-wrapped in narrow panes and put newlines into copied text.

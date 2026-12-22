@@ -7,7 +7,9 @@ A [cmux](https://cmux.com) setup for juggling many Claude Code sessions: a sideb
 ```bash
 ./install.sh                     # links the sidebars and loader into ~/.config/cmux, selects claude-crew
 ~/.config/cmux/bin/claude-sessions.py load -n 10 --dry-run   # preview (run inside a cmux tab)
-~/.config/cmux/bin/claude-sessions.py load -n 10             # one workspace per session, each asks "Resume? [y/N]"
+~/.config/cmux/bin/claude-sessions.py load -n 10             # one workspace per session, each waits for Enter/Space to resume
+~/.config/cmux/bin/claude-sessions.py tidy                   # after a cmux restart: prompts back into empty workspaces, duplicates closed
+~/.config/cmux/bin/claude-sessions.py tidy --refresh         # also restart waiting prompts (after changing the loader)
 scripts/set-icon.sh              # optional: Claude icon on cmux.app (re-run after cmux updates)
 python3 -m unittest discover -s tests
 ```

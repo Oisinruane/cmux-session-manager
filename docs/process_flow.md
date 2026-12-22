@@ -13,8 +13,19 @@ cmux workspace list (titles) ──┘     │
                                      │
                                      ▼
               ask: title, last active, recap (newest away_summary)
-                     y ─► exec claude --resume <id>
-                     n ─► exec login shell (tile stays "off")
+                     Enter/Space ─► exec claude --resume <id>
+                     anything else ─► ignored
+```
+
+## Tidy (after a cmux restart)
+
+```
+cmux top (processes per workspace) ──► idle shells only
+latest sessions + busy ids ──────────► per idle shell, by title:
+                                          free session  ─► respawn-pane "… ask <id>"
+                                          already open  ─► close (duplicate)
+                                          no match      ─► leave
+--refresh: panes running exactly "… claude-sessions.py ask <id>" (never one with claude) ─► respawn-pane
 ```
 
 ## Sidebar state
