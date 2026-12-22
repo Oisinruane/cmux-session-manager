@@ -10,7 +10,7 @@ cmux is a terminal built for running many coding agents side by side. This proje
 | `src/sidebars/octo-crew.js` | The first version (pixel octopuses in a plain list), kept to switch back to with `cmux sidebar select octo-crew`. |
 | `src/bin/claude-sessions.py` | Session loader. `load` makes a workspace per recent session; each runs `ask`, which shows the title, last activity and Claude's latest recap, then waits for Enter or Space to resume (no other key, Ctrl-C included, does anything; close the workspace to drop it). `tidy` repairs workspaces after a cmux restart. |
 | `install.sh` | Symlinks the above into `~/.config/cmux`, backing up any real files it replaces. |
-| `scripts/set-icon.sh`, `scripts/claude-icon.icns` | Puts the Claude icon on `cmux.app` (`--reset` restores it). |
+| `scripts/set-icon.sh` | Puts an icon you supply on `cmux.app` (`--reset` restores it). No icon is bundled: the Claude logo is Anthropic's. |
 | `tests/` | Unit tests for the loader (stdlib `unittest`). |
 
 ## Design decisions

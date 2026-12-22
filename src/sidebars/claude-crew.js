@@ -186,10 +186,10 @@ function tile(w) {
     ]);
 }
 
-const HOME_CWD = "/Users/oisinruane/Documents/Claude";
-
+// New sessions start in the selected workspace's folder; with none, cmux uses its default.
 function launch(command, env) {
-  cmux("workspace.create", { cwd: HOME_CWD, initial_input: `${command}\r`, workspace_env: env, focus: true });
+  const here = (data.workspaces() ?? []).find((w) => w.selected)?.directory;
+  cmux("workspace.create", { ...(here ? { cwd: here } : {}), initial_input: `${command}\r`, workspace_env: env, focus: true });
 }
 
 function uuid() {

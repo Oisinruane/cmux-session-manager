@@ -25,10 +25,23 @@ chmod +x "$REPO/src/bin/claude-sessions.py"
 
 HOOK_LINE='[ -f "$HOME/.config/cmux/claude-crew.zsh" ] && source "$HOME/.config/cmux/claude-crew.zsh"'
 link "$REPO/shell/claude-crew.zsh" "$CMUX/claude-crew.zsh"
-if ! grep -qF "claude-crew.zsh" "$HOME/.zshrc" 2>/dev/null; then
-  cp "$HOME/.zshrc" "$HOME/.zshrc.claude-crew.bak" 2>/dev/null || true
-  printf '\n# claude-crew: tagged cmux workspaces open on their Claude resume prompt\n%s\n' "$HOOK_LINE" >> "$HOME/.zshrc"
-  echo "added hook to ~/.zshrc (backup: ~/.zshrc.claude-crew.bak)"
+if grep -qF "claude-crew.zsh" "$HOME/.zshrc" 2>/dev/null; then
+  echo "~/.zshrc already sources claude-crew.zsh"
+else
+  answer="n"
+  case "${1:-}" in
+    --zshrc) answer="y" ;;
+    --no-zshrc) ;;
+    *) [ -t 0 ] && read -r -p "Add one line to ~/.zshrc so workspaces reopen on their resume prompt? [y/N] " answer ;;
+  esac
+  if [[ "$answer" =~ ^[Yy] ]]; then
+    cp "$HOME/.zshrc" "$HOME/.zshrc.claude-crew.bak" 2>/dev/null || true
+    printf '\n# claude-crew: tagged cmux workspaces open on their Claude resume prompt\n%s\n' "$HOOK_LINE" >> "$HOME/.zshrc"
+    echo "added hook to ~/.zshrc (backup: ~/.zshrc.claude-crew.bak)"
+  else
+    echo "skipped ~/.zshrc; to add it later, append:"
+    echo "  $HOOK_LINE"
+  fi
 fi
 
 if command -v cmux >/dev/null 2>&1; then
@@ -39,5 +52,5 @@ cat <<'EOF'
 
 Launch state: add this to ~/.config/cmux/cmux.json (back it up first), then `cmux reload-config`:
   "terminal": { "autoResumeAgentSessions": false }
-Icon: scripts/set-icon.sh
+Icon (optional): scripts/set-icon.sh path/to/icon.icns
 EOF
