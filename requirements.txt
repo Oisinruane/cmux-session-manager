@@ -1,0 +1,1 @@
+# Standard library only (Python 3.9+). Tests: python3 -m unittest discover -s tests
