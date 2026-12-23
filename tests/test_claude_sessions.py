@@ -150,6 +150,27 @@ class InfoCacheTest(unittest.TestCase):
                 self.assertEqual([i["title"] for i in cs.cached_infos()], ["Renamed"])
 
 
+class RecordedSessionTest(unittest.TestCase):
+    def run_with(self, payload):
+        done = mock.Mock(stdout=json.dumps(payload))
+        with mock.patch.object(cs.subprocess, "run", return_value=done):
+            return cs.recorded_session("W1")
+
+    def test_newest_record_for_this_workspace(self):
+        sessions = [
+            {"session_id": "old", "workspace_id": "W1", "updated_at": "2026-12-22T10:00:00Z"},
+            {"session_id": "new", "workspace_id": "W1", "updated_at": "2026-12-22T18:00:00Z"},
+            {"session_id": "elsewhere", "workspace_id": "W2", "updated_at": "2026-12-23T09:00:00Z"},
+        ]
+        self.assertEqual(self.run_with({"sessions": sessions}), "new")
+
+    def test_nothing_recorded_or_bad_output(self):
+        self.assertIsNone(self.run_with({"sessions": []}))
+        done = mock.Mock(stdout="not json")
+        with mock.patch.object(cs.subprocess, "run", return_value=done):
+            self.assertIsNone(cs.recorded_session("W1"))
+
+
 class ClaudeProcessTest(unittest.TestCase):
     def test_names(self):
         self.assertTrue(cs._is_claude("claude"))

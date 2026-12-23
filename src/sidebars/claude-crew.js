@@ -7,11 +7,15 @@
 
 const P = 3;
 const ORANGE = "#D97757";
-const OFF_GREY = "#5E5854";
+// Sidebars can't read cmux's light/dark setting, so every neutral is either an adaptive token
+// (primary, secondary) or mid-grey at low opacity, which darkens a light sidebar and lightens a dark
+// one. Orange reads on both.
+const OFF_GREY = "#8A8380";
 const EYE = "#1A1210";
-const TILE = "#151311";
-const TILE_EDGE = "#2E2926";
-const BUTTON_GREY = "#8E8782";
+const TILE = "#7F7F7F14";
+const TILE_HOVER = "#7F7F7F28";
+const TILE_EDGE = "#7F7F7F33";
+const BUTTON_GREY = "secondary";
 const NEEDS_TILE = "#D977572E";
 const DOZE_SECONDS = 10 * 60;
 
@@ -162,7 +166,7 @@ function tile(w) {
       ]).frame({ maxWidth: 10000, alignment: "leading" }),
       VStack({ alignment: "trailing", spacing: 4 }, [
         Rectangle({ width: 5, height: 5 }).fill(() => (w().selected ? ORANGE : "clear"))
-          .stroke(() => (lit() || w().selected ? ORANGE : OFF_GREY)).strokeWidth(1).fixedSize(),
+          .stroke(() => (lit() || w().selected ? ORANGE : TILE_EDGE)).strokeWidth(1).fixedSize(),
         Text(() => frame(MARK[state()])).font(10).bold().monospaced()
           .color(() => (state() === "dozing" ? OFF_GREY : ORANGE)),
         Text(() => (w().unread > 0 ? String(w().unread) : "")).font(9).bold().monospaced()
@@ -176,7 +180,7 @@ function tile(w) {
     .borderColor(() => (w().selected || lit() ? ORANGE : TILE_EDGE))
     .borderWidth(1)
     .cornerRadius(3)
-    .hoverBackground("#2A2521")
+    .hoverBackground(TILE_HOVER)
     .cursor("pointer")
     .onTap(() => cmux("workspace.select", { workspace_id: w().id }))
     // Closing the workspace leaves the transcript in ~/.claude/projects, so it can be resumed later.
@@ -223,7 +227,7 @@ function headerButton(label, onTap) {
   return ZStack({}, [face(BUTTON_GREY).hideOnHover(), face(ORANGE).showOnHover()])
     .background(TILE)
     .cornerRadius(3)
-    .hoverBackground("#2A2521")
+    .hoverBackground(TILE_HOVER)
     .cursor("pointer")
     .onTap(onTap);
 }

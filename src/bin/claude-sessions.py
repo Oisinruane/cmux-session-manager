@@ -424,10 +424,24 @@ def own_title():
     return None
 
 
+def recorded_session(workspace_id):
+    """The Claude session cmux last saw running in this workspace. Workspace ids survive a cmux
+    restart, so this finds sessions started by hand, whose workspace has no tag and whose title came
+    from Claude and is gone after the restart."""
+    try:
+        out = subprocess.run(["cmux", "sessions", "list", "--agent", "claude", "--workspace", workspace_id,
+                              "--all", "--json"], capture_output=True, text=True, check=False, timeout=5).stdout
+        records = json.loads(out).get("sessions", [])
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        return None
+    records = [r for r in records if r.get("session_id") and r.get("workspace_id") == workspace_id]
+    return max(records, key=lambda r: r.get("updated_at") or "")["session_id"] if records else None
+
+
 def autostart(args):
     """Print the session this fresh shell should become the prompt for, or exit 1.
-    Tagged workspaces use their tag; untagged ones (Older sessions, or made before tagging) fall back
-    to their title."""
+    Tagged workspaces use their tag; untagged ones (Older sessions, plain `claude`, or made before
+    tagging) use cmux's record of the session last run there, then their title."""
     if not sys.stdin.isatty() or not os.environ.get("CMUX_WORKSPACE_ID"):
         sys.exit(1)
     busy = busy_ids()
@@ -436,8 +450,12 @@ def autostart(args):
         if sid in busy or not any(PROJECTS.glob(f"*/{sid}.jsonl")):
             sys.exit(1)  # no transcript yet: a brand-new session still starting in this workspace
     else:
-        title = own_title()
-        sid = title and title_session(title, latest(200, set()), busy)
+        sid = recorded_session(os.environ["CMUX_WORKSPACE_ID"])
+        if sid and (sid in busy or not any(PROJECTS.glob(f"*/{sid}.jsonl"))):
+            sys.exit(1)
+        if not sid:
+            title = own_title()
+            sid = title and title_session(title, latest(200, set()), busy)
         if not sid:
             sys.exit(1)
     print(sid)

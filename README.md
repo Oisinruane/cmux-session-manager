@@ -40,6 +40,10 @@ For cmux to reopen with every session off, add `"terminal": { "autoResumeAgentSe
 
 See [docs/overview.md](docs/overview.md) and [docs/process_flow.md](docs/process_flow.md).
 
+## Versions
+
+Releases are tagged `vX.Y.Z` (semantic versioning) and logged in [CHANGELOG.md](CHANGELOG.md).
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
